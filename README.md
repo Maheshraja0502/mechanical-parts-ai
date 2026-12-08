@@ -137,8 +137,6 @@ Configure the following in your private environment:
 - FRONTEND_ORIGINS
 - VITE_API_BASE_URL
 
-Never commit API keys, passwords, or `.env` files to GitHub.
 
-## License
 
-Add a license before distributing this project as open source.
+

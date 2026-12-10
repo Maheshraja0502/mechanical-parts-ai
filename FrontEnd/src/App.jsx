@@ -148,6 +148,7 @@ export default function App() {
   const fileInputRef = useRef(null);
 
   const [invoice, setInvoice] = useState(INITIAL_INVOICE);
+  const [isSampleInvoice, setIsSampleInvoice] = useState(true);
   const [filter, setFilter] = useState("ALL"); // ALL | HIGH | REVIEW | LOW
   const [greenThreshold, setGreenThreshold] = useState(90);
   const [yellowThreshold, setYellowThreshold] = useState(60);
@@ -198,6 +199,7 @@ export default function App() {
     setConfirmedLines({});
     try {
       const data = await uploadInvoice(file, searchMode, 6);
+      setIsSampleInvoice(false);
       setInvoice({
         invoice_number: data.invoice_number || file.name,
         vendor_name: data.vendor_name || "Uploaded Invoice",
@@ -245,6 +247,7 @@ export default function App() {
     setCompareResults(null);
     try {
       const single = await matchSinglePart(testQuery.trim(), searchMode, 6);
+      setIsSampleInvoice(false);
       setInvoice({
         invoice_number: "AD-HOC-QUERY",
         vendor_name: "Single Part Lookup",
@@ -393,7 +396,13 @@ export default function App() {
                     {compareResults.map((r) => (
                       <tr key={r.mode}>
                         <td className="py-2 pr-3 font-mono text-zinc-200">{r.mode}</td>
-                        <td className="py-2 pr-3 font-medium text-emerald-400">{r.part_code || "—"}</td>
+                        <td className="py-2 pr-3 font-medium text-emerald-400">
+                          {r.part_code ||
+                            (r.candidates || []).find((candidate) =>
+                              r.reason?.includes(candidate.part_code)
+                            )?.part_code ||
+                            "—"}
+                        </td>
                         <td className="py-2 pr-3">{r.match_status}</td>
                         <td className="py-2 pr-3">{Math.round(r.confidence_score)}%</td>
                         <td className="py-2 text-zinc-400">{r.reason}</td>
@@ -417,6 +426,11 @@ export default function App() {
               <p className="text-sm text-zinc-400 mt-0.5">
                 {invoice.invoice_number} · {enrichedItems.length} line items
               </p>
+              {isSampleInvoice && (
+                <p className="text-xs text-amber-300 mt-1">
+                  Sample data — these scores are illustrative. Upload an invoice or run a search for live results.
+                </p>
+              )}
             </div>
 
             <button
@@ -669,7 +683,7 @@ export default function App() {
                 onChange={(e) => {
                   const val = Number(e.target.value);
                   setGreenThreshold(val);
-                  if (val <= yellowThreshold) {
+                  if (yellowThreshold > val - 5) {
                     setYellowThreshold(Math.max(10, val - 5));
                   }
                 }}
@@ -685,14 +699,10 @@ export default function App() {
               <input
                 type="range"
                 min={10}
-                max={95}
+                max={Math.min(95, greenThreshold - 5)}
                 value={yellowThreshold}
                 onChange={(e) => {
-                  const val = Number(e.target.value);
-                  setYellowThreshold(val);
-                  if (val >= greenThreshold) {
-                    setGreenThreshold(Math.min(100, val + 5));
-                  }
+                  setYellowThreshold(Math.min(Number(e.target.value), greenThreshold - 5));
                 }}
                 className="w-full threshold-slider"
               />

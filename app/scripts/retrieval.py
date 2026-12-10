@@ -25,7 +25,9 @@ def normalize_description(text: str) -> str:
     ]
     for pattern, repl in replacements:
         s = re.sub(pattern, repl, s)
-    s = re.sub(r"\s*[×x*]\s*", " × ", s)
+    # An x is a dimension separator only between numeric values. In particular,
+    # leave words such as "hex" intact.
+    s = re.sub(r"(?<=\d)\s*[×x*]\s*(?=\d)", " × ", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s
 
@@ -35,17 +37,25 @@ def keyword_search(normalized_query: str, top_k: int = 6) -> List[CandidatePart]
         with conn.cursor() as cur:
             cur.execute(
                 """
+                WITH query_terms AS (
+                    SELECT replace(
+                        plainto_tsquery('english', %s)::text,
+                        ' & ',
+                        ' | '
+                    )::tsquery AS tsq
+                )
                 SELECT
                     part_code,
                     part_type,
                     description,
-                    ts_rank_cd(search_tsv, plainto_tsquery('english', %s)) AS rank_score
+                    ts_rank_cd(search_tsv, query_terms.tsq) AS rank_score
                 FROM parts
-                WHERE search_tsv @@ plainto_tsquery('english', %s)
+                CROSS JOIN query_terms
+                WHERE search_tsv @@ query_terms.tsq
                 ORDER BY rank_score DESC
                 LIMIT %s;
                 """,
-                (normalized_query, normalized_query, top_k),
+                (normalized_query, top_k),
             )
             rows = cur.fetchall()
     return [
@@ -104,17 +114,19 @@ def hybrid_search(normalized_query: str, top_k: int = 6, rrf_k: int = 60) -> Lis
         scores[item.part_code] = scores.get(item.part_code, 0.0) + 1.0 / (rrf_k + rank)
 
     ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)[:top_k]
-    max_rrf = ranked[0][1] if ranked else 1.0
+    vector_scores = {item.part_code: item.score for item in vec_results}
 
     output: List[CandidatePart] = []
-    for code, rrf_score in ranked:
+    for code, _rrf_score in ranked:
         part = parts_map[code]
         output.append(
             CandidatePart(
                 part_code=part.part_code,
                 part_type=part.part_type,
                 description=part.description,
-                score=round(rrf_score / max_rrf, 4),
+                # RRF determines order; score remains absolute cosine similarity.
+                # This lets callers distinguish relevance from rank #1.
+                score=round(vector_scores.get(code, part.score), 4),
             )
         )
     return output

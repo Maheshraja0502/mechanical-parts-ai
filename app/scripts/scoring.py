@@ -1,57 +1,38 @@
-# Step 7: Deterministic spec validation & weighted scoring
 from typing import List, Tuple
-from scripts.schemas import BucketStatus, CandidatePart, LLMSpecDecision, MatchStatus
 
-ATTRIBUTE_WEIGHTS = {
-    "part_type": 0.15,
-    "dimensions": 0.30,
-    "material": 0.25,
-    "grade_tolerance": 0.20,
-    "thread_finish": 0.10,
-}
+from scripts.schemas import BucketStatus, CandidatePart, LLMSpecDecision, MatchStatus
+from scripts.spec_validation import compatible_candidates, is_catalog_query
 
 
 def validate_and_score(
     decision: LLMSpecDecision,
     candidates: List[CandidatePart],
+    normalized_query: str,
 ) -> Tuple[MatchStatus, float, BucketStatus, CandidatePart | None]:
-    candidate_map = {c.part_code: c for c in candidates}
-    selected_part = candidate_map.get(decision.part_code) if decision.part_code else None
-    status: MatchStatus = decision.match_status
+    """Validate the LLM choice against stated specs and score only applicable data."""
+    if not is_catalog_query(normalized_query):
+        return "NO MATCH", 0.0, "LOW_MATCH", None
 
-    if decision.part_code and selected_part is None:
-        status = "NO MATCH"
+    compatible = compatible_candidates(normalized_query, candidates)
+    if not compatible:
+        top_score = candidates[0].score if candidates else 0.0
+        return "NO MATCH", round(min(max(top_score, 0.0) * 45.0, 45.0), 1), "LOW_MATCH", None
 
-    if status == "NO MATCH" or selected_part is None:
-        top_sim = candidates[0].score if candidates else 0.0
-        score = round(min(top_sim * 40.0, 45.0), 1)
-        return "NO MATCH", score, "LOW_MATCH", None
+    selected = next(
+        (candidate for candidate in compatible if candidate.part_code == decision.part_code),
+        compatible[0],
+    )
 
-    matched_keys = {k.lower() for k in decision.matched_attributes}
-    raw_score = 0.0
-    for attr_key, weight in ATTRIBUTE_WEIGHTS.items():
-        if any(attr_key.split("_")[0] in mk for mk in matched_keys):
-            raw_score += weight * 100.0
+    # Multiple candidates satisfy everything the customer actually stated.
+    # Missing, unrequested properties do not reduce confidence in a match, but
+    # they do make the result ambiguous and require reviewer attention.
+    if len(compatible) > 1 or decision.match_status == "AMBIGUOUS":
+        score = min(82.0, max(72.0, 72.0 + selected.score * 8.0))
+        return "AMBIGUOUS", round(score, 1), "REVIEW", selected
 
-    if matched_keys and raw_score == 0.0:
-        raw_score = min(len(matched_keys) * 20.0, 95.0)
-
-    conflict_penalty = len(decision.conflicting_attributes) * 25.0
-    missing_penalty = len(decision.missing_attributes) * 15.0
-    final_score = max(0.0, min(100.0, round(raw_score - conflict_penalty - missing_penalty, 1)))
-
-    if status == "AMBIGUOUS":
-        final_score = min(final_score if final_score > 0 else 72.0, 82.0)
-        return "AMBIGUOUS", final_score, "REVIEW", selected_part
-
-    if decision.conflicting_attributes:
-        return "NO MATCH", min(final_score, 45.0), "LOW_MATCH", None
-
-    if final_score >= 90.0 and not decision.missing_attributes:
-        bucket: BucketStatus = "HIGH_MATCH"
-    elif final_score >= 60.0:
-        bucket = "REVIEW"
-    else:
-        bucket = "LOW_MATCH"
-
-    return status, final_score, bucket, selected_part
+    # A sole candidate that satisfies every explicit, recognized requirement is
+    # a valid match even if the model omitted its code or emitted a contradictory
+    # NO MATCH verdict. Similarity adjusts the score without counting absent or
+    # inapplicable fields as failures.
+    score = min(99.0, max(90.0, 85.0 + selected.score * 14.0))
+    return "EXACT", round(score, 1), "HIGH_MATCH", selected

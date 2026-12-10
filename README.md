@@ -101,6 +101,59 @@ npm run dev
 
 Configure `VITE_API_BASE_URL` in your frontend environment.
 
+## Deploy privately with Tailscale Serve
+
+This setup serves the production frontend and API only to devices in your
+tailnet. The host machine must stay online and connected to Tailscale. Enable
+HTTPS for your tailnet in the Tailscale admin console, and use the machine's
+MagicDNS HTTPS name in the frontend URL below.
+
+1. On the host, create the backend `.env` from `.env.example` and set
+   `DATABASE_URL` and `GEMINI_API_KEY`. Set `FRONTEND_ORIGINS` to the exact
+   frontend origin if you use cross-origin browser requests, for example
+   `https://your-machine.your-tailnet.ts.net:10000`.
+2. Start the API bound to localhost:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m uvicorn main:app --app-dir app --host 127.0.0.1 --port 8000
+   ```
+
+3. Build the frontend with the site's Tailscale HTTPS URL (replace the example
+   MagicDNS name with the host's actual name):
+
+   ```powershell
+   cd FrontEnd
+   $env:VITE_API_BASE_URL = "https://your-machine.your-tailnet.ts.net:10000/api"
+   npm ci
+   npm run build
+   ```
+
+4. Start the production preview server on the host and leave it running:
+
+   ```powershell
+   npm run preview -- --host 127.0.0.1 --port 4173 --strictPort
+   ```
+
+5. Publish the frontend and API under one Tailscale HTTPS origin. Run these
+   commands once on the host:
+
+   ```powershell
+   tailscale serve --bg --https=10000 http://127.0.0.1:4173
+   tailscale serve --bg --https=10000 --set-path=/api http://127.0.0.1:8000
+   tailscale serve status
+   ```
+
+   Open `https://your-machine.your-tailnet.ts.net:10000` from a device signed
+   in to the same tailnet. Check
+   `https://your-machine.your-tailnet.ts.net:10000/api/health` for
+   `{"status":"ok"}` if the frontend cannot reach the API. The API route uses
+   the same HTTPS origin as the frontend, so browser CORS is not needed.
+
+Tailscale Serve terminates HTTPS and forwards requests to the local app. It is
+tailnet-only; devices need Tailscale access and appropriate tailnet ACLs. The
+API's database and Gemini credentials belong in the host's private `.env`,
+never in the frontend build or source control.
+
 ## API Endpoints
 
 | Method | Endpoint | Description |
